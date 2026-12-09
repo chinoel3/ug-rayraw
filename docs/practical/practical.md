@@ -68,9 +68,14 @@ $ ./bin/set_max1932  192.168.10.16  170
 
 
 ## データ取得
-2025年4月1日現在、RAYRAWはTriggerタイプ型のFirmwareであるため、データ取得のためにはTrigger信号の入力が必須です。
-2025年4月1日現在のFirmware(Version 1.2)では、Trigger信号はNIM IN1から入力する仕様になっています。
-また、Busy信号はNIM OUT2から出力されようになっています。
+RAYRAWはTriggered-typeのファームウェアであり、データ取得にはTrigger信号の入力が必要です。
+現行のDAQではNIM IN1を外部トリガー入力として使用し、BUSYはNIM OUT2から出力します。
+RAYRAW v2ではTDCヒットから作るセルフトリガーをNIM OUT3から出力できます。これを使用する場合はNIM OUT3をBUSYでVETOをかけてNIM IN1へ外部接続してください。
+RAYRAW v1ではセルフトリガーは外部出力されません。
+外部トリガーだけで取得する場合は、NIM IN1に外部トリガー信号を入力してください。この配線では、セルフトリガーの設定値にかかわらず外部トリガーだけで取得できます。
+NIM OUT3のセルフトリガーのパルス出力自体も止めたい場合は、`TrgFw/config/self_trig.txt`で`hit_threshold 0`を設定してください。幾何条件の件数と定義行はそのままで構いません。
+DAQを開始する前に`TrgFw/config/self_trig.txt`と`TrgFw/config/hit_mask.txt`を確認してください。
+ADCのzero suppressionを使う場合はDAQに`--enable-zerosup`を指定します。
 簡易的なデータの取得は、`rayraw-soft`を用いて行うことができるようになっています。詳細については[rayraw-softの項目](../software/software.md#rayraw-soft)を参照してください。
 
 

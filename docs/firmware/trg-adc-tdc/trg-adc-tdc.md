@@ -1,6 +1,6 @@
 # Triggered-type ADC Multi-Hit TDC
 
-ファームウェアは[Github](https://github.com/spadi-alliance/RAYRAW-FW)よりダウンロードしてください。
+ファームウェアは[Github](https://github.com/spadi-alliance/RAYRAW-TRG)よりダウンロードしてください。
 
 ## Multi-Hit TDC (MTDC)
 
@@ -19,6 +19,44 @@ MTDCブロックの構造は[下図](#RAYRAW-MTDC)に示す通りである。
 - CommonStop: TRMからのL1accept入力の時刻を0.833 nsの時間分解能で測定し、5ビットのcstopを出力する。cstopのMSBはL1acceptの有無を、下位4ビットは 0.833 ns の細かい分解能を持つ時間情報を示す。
 - TDCBlock (Leading): YAENAMIからの32ch Discri入力の立ち上がり時刻を 0.833 ns の細かい分解能で保持し、cstopが入力されたタイミングで粗い時間情報と組み合わせてEVBへとデータを送信する。また、処理の途中にはbusy信号をTRMへと送る。
 - TDCBlock (Trailing): Discri入力の立ち下がり時刻を記録する。TDCBlock (Leading)と同一の構造を持つが、入力信号を反転させることで、立ち下がり時刻の測定を行っている。
+
+### セルフトリガー
+
+Leading側のTDCヒットから、ヒットチャンネル数と幾何条件に基づくセルフトリガーを生成できる。
+`hit_threshold`はヒット数の閾値で、0から32を選択できる。0の場合は以下で説明する幾何条件に関わらずセルフトリガーを発行しない。
+`latch_window` でヒットを保持し、到来時刻に差のあるヒットを同じ判定に含める。設定単位はシステムクロック周期 (約13.3 ns) で、0でもヒット検出は行われる。
+幾何条件は32チャンネルのビットマスクを最大16組設定でき、条件の数は`num_geometry_conditions`で指定する。
+0の場合は、幾何条件を使わず、ヒットチャンネル数のみで判定する。
+0以外の場合は、各マスクで指定した全チャンネルがヒットすればその条件を満たし、有効な条件のうち1つ以上が成立すれば幾何条件を満たす。
+幾何条件は0から始まる連番で記し、セルフトリガーを発行するチャンネルヒットの条件をそれぞれ記述することができる。
+ただし、この幾何条件は`num_geometry_conditions`で指定した数と一致させる必要がある。
+例えば、`rayraw-soft`の`daq`を使う場合は、インストール先の`TrgFw/config/self_trig.txt`で以下のように設定すると、[図](#RAYRAW-Self-Trigger)のように、各チャンネルのヒットを4 clock分保持し、「ch0とch31」のヒットでNIM信号が出力される。
+```
+hit_threshold   2
+latch_window    4
+num_geometry_conditions 1
+0:  0   31
+```
+
+![RAYRAW-Self-Trigger](rayraw-self-trigger.png "Self-Trigger timing for coincident hits on channels 0 and 31"){: #RAYRAW-Self-Trigger width="70%"}
+
+RAYRAW v2ではこのパルスをNIM OUT3から出力する。現在の実装では内部でTRMに接続していないため、DAQトリガーに使う場合はNIM OUT3からNIM IN1へ外部で接続する。
+必要に応じてNIM OUT2のBUSYを用いて外部でVetoをかける。
+RAYRAW v1ではセルフトリガー出力は未接続であり、この方法は利用できない。
+
+### チャンネルマスク
+
+`HitMask`は32ビットで、bit nを1にするとch nをマスクする。初期値は全ビット0 (全チャンネル有効) である。
+マスクしたチャンネルはLeading/TrailingのTDCデータやADCデータから除外され、セルフトリガーのヒット数・幾何条件判定にも使われない。
+`rayraw-soft`の`daq`を使う場合は、インストール先の`TrgFw/config/hit_mask.txt`でヒットマスクを変更できる。
+ch 0–31を1行ずつ
+```
+<チャンネル番号>    <マスク値>
+```
+の形式で記し、取得するチャンネルは`0`、除外するチャンネルは`1`を指定する。例えば、ch 5を除外する場合は以下のように指定する。
+```
+5  1
+```
 
 ### Fine TDC measurement (Multi-phase TDC)
 
@@ -110,13 +148,24 @@ ISERDESからの出力が元の10ビットデータに一致するように調�
 tap値が適切であればフレーム信号は常に0x300 (1100000000) になるべきなので、入力をDFRAMEとするISERDESの出力がこれに一致するまでbitslipを変化させて10ビット出力を10回回転させる。
 ISERDESの出力フレーム信号が安定して（16回連続で）0x300に一致すればそのbitslipを採用する。
 
-最終的には以下の32ビットのADCワードが1イベントあたりTimeWindowと同じ数だけ得られる：
+最終的には、読み出し対象の各チャンネルについてTime Window内のサンプルごとに以下の32ビットのADCワードが得られる：
 
 ```
 ADC = magic word (4-bits) & adc_ch (5-bits) & "00" & coarse_counter (11-bits) & ADC (10-bits)
 ```
 
 ADCのmagic wordは`X"a"`である。
+
+### TDCヒットに基づくzero suppression
+
+TDCヒットに基づくzero suppressionの概要を[下図](#RAYRAW-ZeroSup)に示す。`EnZeroSup = 1`では、TDCのLeading/Trailingヒットから作られるヒット区間とTime Windowの重なりを使って、ADCを読み出すチャンネルを選択する。
+ADC値に閾値をかける方式ではなく、ヒットしたチャンネルについてTime Window全体の波形を保存する方式である。
+`EnZeroSup = 0` (初期値) ではヒットの有無によるチャンネル選択を行わない。
+Leadingヒットの後にTrailingヒットが来ない場合、`HitTimeout`で指定したADCサンプル数が経過した時点で区間を閉じる。
+設定範囲は0–255、初期値は200サンプル (75 MHz動作時で約2.67 µs) である。
+区間が未完了の場合やヒット情報の読み出しが進行中の場合にも、波形の欠落を避けるためチャンネルを保持する場合がある。
+
+![RAYRAW-ZeroSup](rayraw-zero-suppression.png "ADC zero suppression based on TDC hit"){: #RAYRAW-ZeroSup width="70%"}
 
 ### Note: ISERDES
 
@@ -137,7 +186,7 @@ These serial inputs are read out in the RayrawAdcRO block so that they are synch
 
 ## TRM
 
-データ取得のトリガーはTDCのモジュール内で作られるCommon Stopであり、Common StopはIOMで指定したExtL1から作られる。
+データ取得の基準となるCommon Stopは、TRMが受理したL1トリガーからTDCモジュール内で作られる。現在のDAQではIOMで指定したExtL1を用い、セルフトリガー出力を使う場合も外部接続を介して入力する。
 デフォルトの設定では、TRMのSelectTrigger[0]を"1"にし、DCTのDaqGateを"1"にした状態で、ExtL1(NIMIN1)にHの信号を送ることでデータを取得することができる。
 
 ### BUSYとなるタイミング

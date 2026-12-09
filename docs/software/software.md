@@ -19,7 +19,7 @@ In this user guide, the author additionally explains about programs for RAYRAW.
 
 ### Executable files
 
-#### TrgFW/daq
+#### TrgFw/daq
 
 Triggered-type ADC multi-hit TDC専用のデータ収集用プログラムです。
 引数で指定したサーチ窓をADCとTDCに設定し、指定したイベント数データを取得します。
@@ -34,23 +34,61 @@ Triggered-type ADC multi-hit TDC専用のデータ収集用プログラムです
 - トリガー入力をNIM-IN1へアサイン
 - TDCとADCへのサーチ窓の設定
 - イベントカウンタのリセット
-- ADCブロックの初期化状況の確認
+- ADC読み出しリセットの解除と初期化状況の確認
+- TDCセルフトリガー条件の設定と読み戻し確認
+- TDC/ADCのヒットマスクの設定と読み戻し確認
+- ADCのzero suppressionとヒットタイムアウトの設定
 
 を行ってからTCP接続を行いデータ読み出しを開始します。
 上記はRAYRAWボードの制御であり、データ読み出しのシーケンスとは独立のため1つのプログラム内で全て行う必要は本来ありません。
 このプログラムでは簡単のために全てを1つの実行体内で行っていますが、移植の際には制御部は適宜分離してください。
 
 ```shell
-    [IP]           [Run No] [Num of events] [Window max] [Window min]
-daq 192.168.10.16  1        10000           500              300
+    [IP]           [Run No] [Num of events] [Window max] [Window min] [options]
+daq 192.168.10.16  1        10000           500              300       --enable-zerosup
 ```
 
-上記の例ではサーチ窓を300から500にセットし、10000イベントを`./data/run1.dat`というファイルへ保存します。
+上記の例ではサーチ窓を300から500にセットし、10000イベントを`./data/run1.dat`というファイルへ保存します。また、`--enable-zerosup`により、TDCヒットのあるチャンネルのADC波形を選択して保存します。
 サーチ窓のLSB精度およびビット幅はファームウェアのシステムクロック周期に依存します。
 ファームウェアの項目を参照してください。
 ここで指定した値がTDCとADC両方に対して使用されます。
-サーチ窓値のLSB精度をA nsとすると、上記例ではコモンストップ信号からみて`300*A - 500*A`秒過去のデータが取得できます。
+サーチ窓値のLSB精度をA nsとすると、上記例ではコモンストップ信号からみて`300*A - 500*A` ns過去のデータが取得できます。
 
+
+##### DAQオプションと設定ファイル
+
+|オプション|動作|
+|:----|:----|
+|`--enable-zerosup` / `--enable_zerosup`|ADCのチャンネル単位zero suppressionを有効にする。省略時は無効|
+|`--hit-timeout=<value>`|Trailingヒットを待つ最大ADCサンプル数を0–255で設定する。省略時200|
+|`--help` / `-h`|引数・オプションの一覧を表示する (単独で指定)|
+
+サーチ窓の指定範囲は`0 <= Window min <= Window max <= 2047`である。
+現行ファームウェアの単位は約13.3 nsであり、DAQのUsage表示に残っている「10 ns step」ではない。
+
+DAQは、インストール先の`TrgFw/config/self_trig.txt`と`TrgFw/config/hit_mask.txt`を読み込む。
+読み込み先はビルド時のインストールパスに基づくため、実行ディレクトリに同名ファイルを置くだけでは切り替わらない。
+両ファイルは必須であり、形式不正・項目不足やレジスタの読み戻し不一致がある場合、DAQはエラーで終了する。
+
+`self_trig.txt`の例:
+
+```text
+hit_threshold 2
+latch_window 4
+num_geometry_conditions 2
+0: 0
+1: 1 2
+```
+
+`hit_threshold`は0–32 (0で無効)、`latch_window`は0–15、`num_geometry_conditions`は0–16 (0で幾何条件なし) とする。
+幾何条件は0からの連番で、各行に必要なチャンネル番号 (0–31) を空白区切りで記す。条件数は有効な行数と一致させる。
+この例では、2チャンネル以上のヒットに加え、「ch0」または「ch1とch2」の条件を要求する。
+RAYRAW v2のセルフトリガーで取得する場合は、NIM OUT3をNIM IN1へ外部接続する。NIM IN1に外部トリガー信号だけを入力する場合は、セルフトリガーの設定値にかかわらず外部トリガーだけで取得する。
+セルフトリガーのパルス出力自体を止めるには`hit_threshold 0`を設定する。`num_geometry_conditions`は幾何条件の件数を指定し、0にするとヒット数だけで判定する。設定ファイルでは、閾値が0の場合も件数を定義行の数と一致させる。
+
+`hit_mask.txt`は、0–31の全チャンネルをそれぞれ1回ずつ、`チャンネル番号 マスク値`の形式で記す (コロンは付けない)。
+マスク値0で取得、1で除外する。`#`以降はコメントである。
+DAQは同じ32ビットのマスクをTDCとADCの両方へ設定するため、マスクしたチャンネルはTDC、ADCおよびセルフトリガー判定から除外される。
 
 #### YaenamiControl/set\_asic\_register
 

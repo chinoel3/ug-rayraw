@@ -1,13 +1,13 @@
 # Overview
 
-[RAYRAWのファームウェア](https://github.com/spadi-alliance/RAYRAW-FW)は[AMANEQ](https://spadi-alliance.github.io/ug-amaneq/)同様、[Hadron Universal Logic module (HUL)](https://hul-official.gitlab.io/hul-ug/)を元にしている。
+[RAYRAWのファームウェア](https://github.com/spadi-alliance/RAYRAW-TRG)は[AMANEQ](https://spadi-alliance.github.io/ug-amaneq/)同様、[Hadron Universal Logic module (HUL)](https://hul-official.gitlab.io/hul-ug/)を元にしている。
 RAYRAWファームウェアの基本構造を[下図](#RAYRAW-FIRMWARE)に示す。
 四角で囲まれた文字はファームウェアモジュールを、モジュールと矢印で繋がっている囲いのない文字はハードウェアを表す。
 ファームウェアの監視・制御 (温度の読み出しや電圧調整など) およびデータ読み出しは[SiTCP](https://www.sitcp.net/doc/SiTCP.pdf)を通じてPCから行われる。
 前者はスローコントロールと呼ばれ、各モジュールとの信号の送受信はLocal Busを通して、Local Bus Controller (BCT) により制御される。
 データ取得はTrigger Manager (TRM) が発行するトリガーを機に始まり、ADCおよびMulti-Hit TDC (MTDC) で記録された信号がBuilder Busを通じてEvent Builder (EVB) によって集約され、1イベント分のデータが組み立てられる。
 トリガーの発行はDAQ Controller (DCT) から送られるDAQ gateの値が1である場合に限り可能で、0になると停止する。
-2025年2月時点でファームウェアのシステムクロックは75 MHzであるため、データ取得時のTime WindowのLSB精度は13.3 nsである。
+RAYRAW v1用v1.7およびRAYRAW v2用v1.3では、ファームウェアのシステムクロックは75 MHzであるため、データ取得時のTime WindowのLSB精度は13.3 nsである。
 また、TDCのサンプリングに用いられるクロックは300 MHz×4相の実質1.2 GHzであるので、時間測定はLSB精度0.833 nsで行われる。
 
 ![RAYRAW-FIRMWARE](rayraw-firmware-fig-v3.png "RAYRAW firmware structure (toplevel.vhd)"){: #RAYRAW-FIRMWARE width="90%"}
@@ -29,6 +29,7 @@ Module IDは各Local Bus Moduleを区別するために用いる。
 Local Addressはモジュール内部のアドレス値であり、レジスタや動作を指す。
 前者の場合、`Reserved`はレジスタに読み書きするデータを指すが、後者の場合、`Reserved`は意味を持たず指定されたアドレスに信号を送ること自体が動作開始の命令となる。
 
+以下はRAYRAW v1用v1.7およびRAYRAW v2用v1.3の実装に基づく。
 以下の各節では、Module IDのリストを示した後、RAYRAW固有のLocal Bus Modulesとそのレジスタ・動作を列挙する。
 以下の表に出てくるレジスタ名は、実際にファームウェアのコード中で使用されている変数名ではなく、定義ファイル`def*.vhd`中でLocal Addressを格納するために用いられている定数（例えば`kRegName`）から先頭の`k`を除いたもの (`RegName`) である。
 
@@ -77,6 +78,15 @@ DaqGateはマニュアルで有効化/無効化することもできるが、[ra
 |OfsPtr|0x010|W/R|11|リングバッファの読み出しポインタのオフセット|
 |WinMax|0x020|W/R|11|Time Windowの最大値|
 |WinMin|0x030|W/R|11|Time Windowの最小値|
+|SelfHitThreshold|0x040|W/R|6|セルフトリガーのヒットチャンネル数閾値|
+|SelfHitLatchWin|0x050|W/R|4|セルフトリガー判定用のヒット保持幅|
+|SelfGeoCount|0x060|W/R|5|有効な幾何条件の数|
+|HitMask|0x070|W/R|32|チャンネルヒットマスク|
+|SelfGeoMaskBase|0x100–0x1F0|W/R|32 × 16|幾何条件のチャンネルマスク|
+
+`SelfGeoCount`で指定した幾何条件のうち少なくとも1つを満たし、かつ`SelfHitThreshold`以上のチャンネルがヒットした場合にセルフトリガーを発行する。
+TDCの`HitMask`はLeading/Trailingの記録とセルフトリガー判定、およびADCへ渡すヒット情報に適用される。
+セルフトリガーの発行を止める場合は`SelfHitThreshold = 0`にし、幾何条件を省略してヒット数のみの条件にしたい場合は`SelfGeoCount = 0`にする。
 
 ### I/O Manager (IOM)
 
@@ -113,13 +123,14 @@ HULのものを流用しているが、入出力ポートの数がHULと異な�
 |0x1|NIMIN2|
 |0x6|0|
 
-IOM内のデフォルトの入出力の割り当ては次の通りである。
-ただし、2025年2月時点ではIOMはNIMOUTと接続されておらず、かわりに`toplevel.vhd`内でNIMOUT1とNIMOUT2にそれぞれシステムクロックとModule busyが割り当てられている。
+現行のトップレベル実装ではNIMOUTはIOMから切り離され、以下の通り固定出力となっている。上記のNimOut1/2レジスタを変更しても外部出力は変わらない。
 
 |NIM出力ポート|デフォルト内部信号線|
 |:----:|:----:|
-|NIMOUT1|moduleBusy|
-|NIMOUT2|clk1kHz|
+|NIMOUT1|system clock|
+|NIMOUT2|moduleBusy|
+|NIMOUT3 (only v2)|self-trigger|
+|NIMOUT4 (only v2)|0|
 
 |内部信号線|デフォルトNIM入力ポート|
 |:----:|:----:|
@@ -137,6 +148,12 @@ IOM内のデフォルトの入出力の割り当ては次の通りである。
 |WinMin|0x020|W/R|11|Time Windowの最小値|
 |AdcRoReset|0x030|W/R|1|ADC読み出し部 (FIFO等) のリセット信号 (デフォルトは1)|
 |IsReady|0x040|R|4|各ASICからのADC読み出し準備状況|
+|EnZeroSup|0x050|W/R|1|TDCヒットに基づくチャンネル単位のzero suppression|
+|HitTimeout|0x060|W/R|8|Trailingヒットがない場合にヒット区間を閉じるまでのADCサンプル数|
+|HitMask|0x070|W/R|32|チャンネルヒットマスク|
+
+`EnZeroSup = 1`ではTime Windowと重なるTDCヒット区間を持つチャンネルのADC波形を残す。選ばれたチャンネルはTime Window全体を出力する。
+`HitTimeout`の単位は75 MHzのADCサンプル周期 (約13.3 ns) であり、初期値200は約2.67 µsに相当する。
 
 `AdcRoReset`について少し補足をしておく。
 このready信号は`YaenamiAdc.vhd`内で値の設定が行われており、IDELAYにより適切な遅延がかかりISERDESのbitslipが適切な値になったタイミングで1となる ([TRG-ADC-TDC](../trg-adc-tdc/trg-adc-tdc.md/)のADCの項目参照) 。
@@ -153,7 +170,7 @@ IOM内のデフォルトの入出力の割り当ては次の通りである。
 EVBにより生成される1イベントのデータ構造は以下の通りである (データは全て32ビット長) 。
 
 ```
-Header 1: | 0xFFFF0160 |
+Header 1: | 0xFFFF0160 (for v1) or 0xFFFF0162 (for v2)|
 Header 2: | 0xFF0 | 0 | overflow (1-bit) | event size (18-bits) |
 Header 3: | 0xFF | 0 (enRM) | 000 | 0000 (trigger tag) | event number (16-bits) |
 TDCL   1: | 0xCC | 0 | TDC ch (7-bits) | 0 | TDC data (15-bits) |
@@ -165,13 +182,18 @@ TDCT  n2: | 0xCD | 0 | TDC ch (7-bits) | 0 | TDC data (15-bits) |
 ADC    1: | 0xA | ADC ch (5-bits) | 00 | coarse TDC (11-bits) | ADC (10-bits) |
                                    ...
 ADC   n3: | 0xA | ADC ch (5-bits) | 00 | coarse TDC (11-bits) | ADC (10-bits) |
+MIKUTS  : | 0xF3 | MIKUMARI time stamp (24-bits) |
 ```
 
 まず、イベントの区切りを表すHeader 1が送られる。
-次に、イベントに含まれるTDCL (TDC Leading)、TDCT (TDC Trailing)、ADCからのワード数の合計`n1+n2+n3`をイベントサイズとしてHeader 2が送られる。
+次に、TDCL (TDC Leading)、TDCT (TDC Trailing)、ADCのワード数にMIKUMARI time stampの1ワードを加えた`n1+n2+n3+1`をイベントサイズとしてHeader 2が送られる。
 Header 2内の`overflow`は1イベント中にTDCでカウントできる最大のヒット数を超えた場合に1となるフラグである。
-続いて現在のイベント番号がHeader 3として送られた後、TDCL、TDCT、ADCからのデータがこの順に送られる。
+続いて現在のイベント番号がHeader 3として送られた後、TDCL、TDCT、ADC、MIKUMARI time stampからのデータがこの順に送られる。
 15ビットTDCデータの上位11ビットはシステムクロック単位で測られる粗い時間情報 (coarse TDC) であり、ADCはこのcoarse TDCを通じてより細い時間分解能を持つTDCデータと紐付けられる。
+
+MIKUMARI time stampはRAYRAW v1用v1.6およびRAYRAW v2用v1.2で追加された1イベント1ワードのデータである。
+現行版では1 LSB = 1024 nsの24ビット値で、トリガー受理時に取得される。旧データ用のデコーダでは`0xF3`ワードとイベントサイズの増加への対応が必要となる。
+zero suppressionやヒットマスクによってADCワード数`n3`は変化するが、各ワードのフォーマットは変わらない。
 
 なお、上のブロック中の`enRM`および`trigger tag`は、HULにおいてExt/J0/RMのどのトリガーでデータ取得をしたかを識別するために用いられていたが、RAYRAWにおいては常に値0となる。
 
