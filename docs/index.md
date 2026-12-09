@@ -25,3 +25,6 @@ A part of the board design is common to that of [CIRASAME](https://openit.kek.jp
 
 * Descriptions for Hardware, synchronization, firmware, software, and practical usage
 
+**2026.11**
+
+* Descriptions for firmware, software, and practical usage
